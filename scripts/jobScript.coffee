@@ -9,6 +9,8 @@
 {Scheduler, Job, JobNotFound, InvalidPattern} = require '@moqada/hubot-schedule-helper'
 
 storeKey = 'hubot-schedule-helper-HTTPJob:schedule'
+adminUser = process.env.ADMIN_USER
+adminOnlyMessages = ['CLEAR REVIEW USERS', 'CLEAR TRAVIS BUILDS']
 foodNum = 0
 birthdayNum = 0
 anniNum = 0
@@ -75,11 +77,21 @@ today = (add) ->
     mm = '0' + mm  
   day = dd + '/' + mm + '/' + yyyy 
 
+isAdmin = (user) ->
+  adminUser? and adminUser isnt '' and user?.name is adminUser
+
+canManage = (user, job) ->
+  return true if isAdmin(user)
+  job.user?.id? and user?.id? and String(job.user.id) is String(user.id)
+
 class HTTPJob extends Job
 
   exec: (robot) ->
     envelope = @getEnvelope()
     {message} = @meta
+    if message in adminOnlyMessages and not isAdmin(@user)
+      console.log("JOB: #{message} skipped, job #{@id} is not owned by the admin")
+      return
     statsGit = process.env.STATS_GITHUB
     statsPlan = process.env.STATS_PLANIO
     lunch = process.env.LUNCH
@@ -276,9 +288,18 @@ class HTTPJob extends Job
 module.exports = (robot) ->
   scheduler = new Scheduler({robot, storeKey, job: HTTPJob})
 
+  # Unowned jobs are reported as missing so their ids cannot be probed.
+  managedJob = (res, id) ->
+    job = scheduler.jobs[id]
+    return job if job? and canManage(res.message.user, job)
+    res.send "Job not found: #{id}"
+    null
+
   robot.respond /schedule add "(.+)" (.+)$/i, (res) ->
     [pattern, message] = res.match.slice(1)
     {user} = res.message
+    if message in adminOnlyMessages and not isAdmin(user)
+      return res.send "You are not authorized!"
     try
       job = scheduler.createJob({pattern, user, meta: {message}})
       res.send "Created: #{job.id}"
@@ -289,8 +310,9 @@ module.exports = (robot) ->
 
   robot.respond /schedule cancel (\d+)$/i, (res) ->
     [id] = res.match.slice(1)
+    return unless job = managedJob(res, id)
     try
-      scheduler.cancelJob id
+      scheduler.cancelJob job.id
       res.send "Canceled: #{id}"
     catch err
       if err.name is JobNotFound.name
@@ -299,7 +321,7 @@ module.exports = (robot) ->
 
   robot.respond /schedule list$/i, (res) ->
     jobs = []
-    for id, job of scheduler.jobs
+    for id, job of scheduler.jobs when canManage(res.message.user, job)
       jobs.push "#{id}: \"#{job.pattern}\" ##{job.getRoom()} #{job.meta.message}"
     if jobs.length > 0
       return res.send jobs.join '\n'
@@ -307,8 +329,11 @@ module.exports = (robot) ->
 
   robot.respond /schedule update (\d+) (.+)$/i, (res) ->
     [id, message] = res.match.slice(1)
+    return unless job = managedJob(res, id)
+    if message in adminOnlyMessages and not isAdmin(res.message.user)
+      return res.send "You are not authorized!"
     try
-      scheduler.updateJob id, {message}
+      scheduler.updateJob job.id, {message}
       res.send "#{id}: Updated"
     catch err
       if err.name is JobNotFound.name
