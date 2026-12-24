@@ -6,9 +6,16 @@
 #   hubot schedule cancel <id> - Cancel Schedule
 #   hubot schedule update <id> <message> - Update Schedule
 #   hubot schedule list - List Schedule
+#
+# Configuration:
+#   SCHEDULE_MAX_JOBS - max scheduled jobs in total (default 100)
+#   SCHEDULE_MAX_JOBS_PER_USER - max scheduled jobs per user, ADMIN_USER is exempt (default 10)
 {Scheduler, Job, JobNotFound, InvalidPattern} = require '@moqada/hubot-schedule-helper'
 
 storeKey = 'hubot-schedule-helper-HTTPJob:schedule'
+adminUser = process.env.ADMIN_USER
+maxJobs = parseInt(process.env.SCHEDULE_MAX_JOBS, 10) || 100
+maxJobsPerUser = parseInt(process.env.SCHEDULE_MAX_JOBS_PER_USER, 10) || 10
 foodNum = 0
 birthdayNum = 0
 anniNum = 0
@@ -272,13 +279,28 @@ class HTTPJob extends Job
     
     else
      robot.send envelope, message
-    
+
+# The helper's createId redraws random ids until it hits a free one, which
+# never returns once every id below jobMaxCount is taken.
+class BoundedScheduler extends Scheduler
+  createId: ->
+    free = (id for id in [1...@jobMaxCount] when not @jobs[id])
+    throw new Error 'No free job id left' if free.length is 0
+    free[Math.floor(Math.random() * free.length)]
+
+  jobCountFor: (user) ->
+    (id for id, job of @jobs when job.user.id is user.id).length
+
 module.exports = (robot) ->
-  scheduler = new Scheduler({robot, storeKey, job: HTTPJob})
+  scheduler = new BoundedScheduler({robot, storeKey, job: HTTPJob})
 
   robot.respond /schedule add "(.+)" (.+)$/i, (res) ->
     [pattern, message] = res.match.slice(1)
     {user} = res.message
+    if Object.keys(scheduler.jobs).length >= maxJobs
+      return res.send "Too many scheduled jobs (#{maxJobs}). Cancel one before adding another."
+    if user.name isnt adminUser and scheduler.jobCountFor(user) >= maxJobsPerUser
+      return res.send "You already have #{maxJobsPerUser} scheduled jobs. Cancel one before adding another."
     try
       job = scheduler.createJob({pattern, user, meta: {message}})
       res.send "Created: #{job.id}"
@@ -314,3 +336,5 @@ module.exports = (robot) ->
       if err.name is JobNotFound.name
         return res.send "Job not found: #{id}"
       res.send err
+
+module.exports.BoundedScheduler = BoundedScheduler
