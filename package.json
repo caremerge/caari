@@ -4,8 +4,12 @@
   "private": true,
   "author": "Waleed Ashraf <waleedashraf@outlook.com>",
   "description": "A bot for developers!",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
   "dependencies": {
     "@moqada/hubot-schedule-helper": "^1.0.0",
+    "body-parser": "^1.20.3",
     "dotenv": "^2.0.0",
     "hubot": "git://github.com/WaleedAshraf/hubot.git#master",
     "hubot-arm": "^0.2.1",
@@ -28,6 +32,9 @@
     "newrelic": "^4.7.0",
     "request": "^2.74.0",
     "timeago": "^0.1.0"
+  },
+  "devDependencies": {
+    "coffee-script": "^1.12.7"
   },
   "engines": {
     "node": "0.10.x"
